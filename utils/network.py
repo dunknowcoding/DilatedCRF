@@ -118,6 +118,11 @@ class dialated_crf(nn.Module):
             )
 
     def forward(self, feat):
+        if tuple(feat.shape[-2:]) != tuple(CONFIG["SIZE"]):
+            raise ValueError(
+                f"Expected spatial shape {tuple(CONFIG['SIZE'])}, got {tuple(feat.shape[-2:])}. "
+                "Use forward_resized for variable-size inference."
+            )
         if self.scale != 1: feat = self.downSample(feat)
         unary = self.getUnary(feat)
         out = self.getGlobalEnergy(feat)
@@ -125,6 +130,14 @@ class dialated_crf(nn.Module):
         out = self.normlizer(out)
         if self.scale != 1: out = ops.interpolate(out, scale_factor=int(1 / self.scale))
         return out
+
+    def forward_resized(self, feat):
+        """Run the trained fixed-size layer and restore the input grid."""
+        original = feat.shape[-2:]
+        if tuple(original) == tuple(CONFIG["SIZE"]):
+            return self(feat)
+        grid = ops.interpolate(feat, size=tuple(CONFIG["SIZE"]), mode="bilinear", align_corners=False)
+        return ops.interpolate(self(grid), size=original, mode="bilinear", align_corners=False)
 
 # optimizer parser
 def optimizer(_net):
