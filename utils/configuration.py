@@ -24,6 +24,9 @@ parser.add_argument("-r", "--restore", action = "store_true",
 parser.add_argument("-train", action = "store_true",
                     help = r"Train network, trainset requires to be saved to disk beforehand")
 
+parser.add_argument("--resize-grid", action="store_true",
+                    help="Adapt mixed image sizes to the fixed CRF grid and score original pixels")
+
 # Accomodation to suction dataset
 parser.add_argument("-c", "--checkpoint", type = Path, default = r"checkpoint",
                     help = "Checkpoint file path specified by users")

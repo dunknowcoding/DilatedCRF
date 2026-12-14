@@ -25,11 +25,22 @@ from utils.tools import read_image_from_disk, save_image_to_disk, trans_img_to_c
 from utils.network import dialated_crf, save_model, optimizer
 
 
+def collate_native(pairs):
+    """Keep images ragged and pack only native target pixels in sample order."""
+    images, labels = zip(*pairs)
+    return images, torch.cat([label.flatten() for label in labels]).view(1, 1, -1)
+
+
 # Helper for training DCRF
 def train_dcrf_label_to_label(_net, _input, _gtLabel, _optimizer, _lossFunc):
     start_time = time.time()
     _optimizer.zero_grad()
-    labelOut = _net(_input)
+    if isinstance(_input, (list, tuple)):
+        outputs = _net.forward_ragged(_input)
+        # Match collate_native. Restore logits before pooling real pixels for loss and metrics.
+        labelOut = torch.cat([out.flatten(1) for out in outputs], dim=1)[None, :, None, :]
+    else:
+        labelOut = _net(_input)
     loss = _lossFunc(labelOut, _gtLabel)
     loss.backward()
     _optimizer.step()
@@ -59,9 +70,10 @@ if __name__ == '__main__':
         ckptDir = Path.cwd().joinpath("checkpoint")
         ckptDir.mkdir(exist_ok=True)
         # load dataset
-        trainDCRF_data = SuctionGrasping(outDir, labDir, applyTrans=False)
+        trainDCRF_data = SuctionGrasping(outDir, labDir, applyTrans=False, native_size=args.resize_grid)
         # train GCRFNet
         trainDCRF_set = data.DataLoader(dataset      = trainDCRF_data,
+                                        collate_fn   = collate_native if args.resize_grid else None,
                                         batch_size   = CONFIG["BATCHSIZE"],
                                         shuffle      = CONFIG["SHUFFLE"],
                                         num_workers  = CONFIG["NUM_WORKERS"],
@@ -144,7 +156,7 @@ if __name__ == '__main__':
         for epoch in range(lastEpoch, CONFIG["EPOCHS"]):
             runLoss = 0.0
             for idx, data in enumerate(trainDCRF_set):
-                raw = data[0].to(device)
+                raw = [im.to(device) for im in data[0]] if args.resize_grid else data[0].to(device)
                 label = data[1]
                 if CONFIG["LOSS"] == "ce":
                     label = label.long()
@@ -239,6 +251,7 @@ if __name__ == '__main__':
         dcrf.to(device)
         cnt = 0
         totalTime = 0
+        refine = dcrf.forward_resized if args.resize_grid else dcrf
         # get runtime estimation and save results to subfolder "results"
         with torch.no_grad():
             for name, img in imgList.items():
@@ -247,11 +260,11 @@ if __name__ == '__main__':
                 img = img.to(device)
                 if cnt != 1: # skip the first image such that
                     start = time.time()
-                    pred = dcrf(img)
+                    pred = refine(img)
                     end = time.time()
                     cTime = (end - start) * 1e3
                 else:
-                    pred = dcrf(img)
+                    pred = refine(img)
                     cTime = 0
 
                 pred = pred[:, [1, 2, 0], :, :]

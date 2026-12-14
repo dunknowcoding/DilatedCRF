@@ -24,13 +24,14 @@ from pathlib import Path
 from utils.configuration import CONFIG
 
 class SuctionGrasping(torch.utils.data.Dataset):
-    def __init__(self, imgDir, labelDir, applyTrans=False, sameTrans=True):
+    def __init__(self, imgDir, labelDir, applyTrans=False, sameTrans=True, native_size=False):
         super(SuctionGrasping).__init__()
         assert len(CONFIG["INT_CLS"]) > 1, "Must be more than 1 class"
         assert len(CONFIG["INT_CLS"]) == CONFIG["NUM_CLS"], "Number of class does not match intensity levels"
         assert len(CONFIG["SIZE"]) == 2, "Invalid SIZE format"
         assert type(CONFIG["PAR_SFT"]) == tuple and len(CONFIG["PAR_SFT"]) == 2, "Invalid SHIFT parameters"
         assert type(CONFIG["PAR_NORM"]) == dict, "Mean and std must be presented in a dict"
+        self.native_size = native_size
         self.applyTran = applyTrans
         self.sameTrans = sameTrans
 
@@ -41,14 +42,26 @@ class SuctionGrasping(torch.utils.data.Dataset):
         self.nameList = list(self.img.keys())
         self.W, self.H = self.img[self.nameList[0]].size
         self.label = self.read_image_from_disk(labelDir, colorMode = 0)
+        try:
+            for name, image in self.img.items():
+                if name not in self.label or image.size != self.label[name].size:
+                    raise ValueError(f"Missing or mismatched annotation for {name}")
+                if not native_size and image.size != (self.W, self.H):
+                    raise ValueError("Mixed image sizes require --resize-grid")
+        except ValueError:
+            # Lazy RGB images still own open files if validation aborts loading.
+            for image in self.img.values():
+                image.close()
+            raise
 
     # get one pair of samples
     def __getitem__(self, idx):
         imgName = self.nameList[idx]
         img, label = self.img[imgName], self.label[imgName]
         # necesary transformation
-        operate = transforms.Compose([transforms.ToTensor(), self._transform_pad_image()])
-        img = operate(img)
+        img = transforms.ToTensor()(img)
+        if not self.native_size:
+            img = self._transform_pad_image()(img)
         label = self._convert_img_to_uint8_tensor(label)
         # optical transformation
         img = self.img_normalize(img)
@@ -89,7 +102,8 @@ class SuctionGrasping(torch.utils.data.Dataset):
         for idx, val in enumerate(save):
             dummy[val] = idx
         dummy = torch.tensor(dummy, dtype = torch.uint8)
-        dummy = self._transform_pad_image()(dummy)
+        if not self.native_size:
+            dummy = self._transform_pad_image()(dummy)
         return dummy
 
     # one-hot encoder for int64 label tensor
@@ -151,7 +165,7 @@ class SuctionGrasping(torch.utils.data.Dataset):
                         label = label.unsqueeze(0)
                         torch.set_rng_state(state)
                         label = operator(label)
-        return img, label.squeeze(0)
+        return img, label.squeeze(0) if label.ndim == 3 else label
 
     # random horizontal and vertical flip
     def img_random_flip(self, img: torch.Tensor, label: torch.Tensor) -> [torch.Tensor, torch.Tensor]:

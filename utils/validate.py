@@ -42,7 +42,9 @@ class Metrics:
         else:
             assert label.ndim == 2, "label must be 2-dimensional"
 
-        self.H, self.W = CONFIG["SIZE"]
+        if label.shape != gt.shape:
+            raise ValueError("Prediction and annotation dimensions differ")
+        self.H, self.W = gt.shape
         label_area, gt_area = np.where(label == CONFIG["NUM_CLS"] - 1), \
                               np.where(gt == CONFIG["NUM_CLS"] - 1)
         self.label_area = set(zip(label_area[0], label_area[1]))

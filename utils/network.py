@@ -121,7 +121,7 @@ class dialated_crf(nn.Module):
         if tuple(feat.shape[-2:]) != tuple(CONFIG["SIZE"]):
             raise ValueError(
                 f"Expected spatial shape {tuple(CONFIG['SIZE'])}, got {tuple(feat.shape[-2:])}. "
-                "Use forward_resized for variable-size inference."
+                "Use forward_resized for other spatial sizes."
             )
         if self.scale != 1: feat = self.downSample(feat)
         unary = self.getUnary(feat)
@@ -131,13 +131,25 @@ class dialated_crf(nn.Module):
         if self.scale != 1: out = ops.interpolate(out, scale_factor=int(1 / self.scale))
         return out
 
+    @staticmethod
+    def _resize(feat, size):
+        if tuple(feat.shape[-2:]) == tuple(size):
+            return feat
+        return ops.interpolate(feat, size=size, mode="bilinear", align_corners=False)
+
     def forward_resized(self, feat):
-        """Run the trained fixed-size layer and restore the input grid."""
-        original = feat.shape[-2:]
-        if tuple(original) == tuple(CONFIG["SIZE"]):
-            return self(feat)
-        grid = ops.interpolate(feat, size=tuple(CONFIG["SIZE"]), mode="bilinear", align_corners=False)
-        return ops.interpolate(self(grid), size=original, mode="bilinear", align_corners=False)
+        """Differentiable fixed-grid adapter for a dense NCHW tensor."""
+        grid = self._resize(feat, CONFIG["SIZE"])
+        return self._resize(self(grid), feat.shape[-2:])
+
+    def forward_ragged(self, features):
+        """Refine a nonempty sequence of CHW tensors in one shared CRF batch."""
+        if not features or any(x.ndim != 3 or x.shape[0] != CONFIG["NUM_CLS"] for x in features):
+            raise ValueError("Expected a nonempty list of CHW tensors with NUM_CLS channels")
+        batch = torch.cat([self._resize(x.unsqueeze(0), CONFIG["SIZE"]) for x in features])
+        refined = self(batch)
+        return [self._resize(y.unsqueeze(0), x.shape[-2:]).squeeze(0)
+                for x, y in zip(features, refined)]
 
 # optimizer parser
 def optimizer(_net):

@@ -50,6 +50,7 @@ torch.manual_seed(42)
 def observe(module, inputs, output):
     if isinstance(module, dialated_crf):
         torch.save([x.detach().argmax(1) for x in (inputs[0], output)], "classes.pt")
+        torch.save((inputs[0].detach(), output.detach()), "grid.pt")
 torch.nn.modules.module.register_module_forward_hook(observe)
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
@@ -96,3 +97,42 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 self.assertAlmostEqual(logs["recall"][0], expected)
                 self.assertAlmostEqual(logs["precision"][0], 1.0)
                 path.unlink()
+
+    def test_native_pixel_loss_and_validation(self):
+        # Distinct colours identify each sample regardless of filesystem order.
+        for split in ("train", "test"):
+            folder = self.root / "pairs" / split
+            if split == "test":
+                for part in ("output", "annotations"):
+                    (folder / part / "c.png").unlink()
+            for name, n, color in (("a", 32, "red"), ("b", 80, "blue")):
+                Image.new("RGB", (n, n), color).save(folder / "output" / (name + ".png"))
+                mask = Image.new("L", (n, n), 128)
+                mask.paste(255, (0, 0, n // 4, n))
+                mask.save(folder / "annotations" / (name + ".png"))
+
+        self.cli("-train", "-d", "pairs", "--resize-grid", observe=True)
+        path, logs = self.checkpoint(1)
+        images, logits = torch.load(self.root / "grid.pt", weights_only=True)
+        self.assertEqual(tuple(logits.shape), (2, 3, 64, 64))
+        weight = torch.tensor([0.25, 0.25, 0.5])
+        total_loss = total_weight = intersection = union = 0
+        # Independent per-image sums on native pixels, including class weights.
+        for image, scores in zip(images, logits):
+            n = 32 if image[0, 0, 0] == 1 else 80
+            scores = torch.nn.functional.interpolate(
+                scores[None], size=(n, n), mode="bilinear", align_corners=False)
+            target = torch.full((1, n, n), 2)
+            target[:, :, :n // 4] = 0
+            total_loss += torch.nn.functional.cross_entropy(
+                scores, target, weight=weight, reduction="sum").item()
+            total_weight += weight[target].sum().item()
+            pred = scores.argmax(1) == 2
+            intersection += (pred & (target == 2)).sum().item()
+            union += (pred | (target == 2)).sum().item()
+        self.assertAlmostEqual(logs["loss"][0], total_loss / total_weight, places=5)
+        self.assertAlmostEqual(logs["iou"][0], intersection / union)
+        self.cli("-v", "-d", "pairs", "-c", path, "--resize-grid")
+        for name, n in (("a", 32), ("b", 80)):
+            with Image.open(self.root / "results/output" / (name + ".png")) as result:
+                self.assertEqual(result.size, (n, n))
