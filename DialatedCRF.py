@@ -12,13 +12,11 @@
 """
 
 import time
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.utils.data as data
 
 from pathlib import Path
-from matplotlib import pyplot as plt
 
 from utils.configuration import parser, CONFIG
 from utils.dataLoader import SuctionGrasping
@@ -111,7 +109,7 @@ if __name__ == '__main__':
                 if not args.checkpoint.is_file():
                     raise IOError(f"Designated checkpoint file does not exist:\n"
                                   f"{args.checkpoint.resolve()}")
-                ckptPath = args.checkpoint.resolve
+                ckptPath = args.checkpoint.resolve()
             # Create checkpoint directory
             ckptDir = Path.cwd().joinpath("checkpoint")
             ckptDir.mkdir(exist_ok=True, parents=True)
@@ -125,7 +123,7 @@ if __name__ == '__main__':
                 else:
                     ckptPath = fileList[0]
 
-            checkpoint = torch.load(ckptPath)
+            checkpoint = torch.load(ckptPath, map_location=device)
             print(f"\nCheckpoint loaded:\n{ckptPath}\n")
             dcrf.load_state_dict(checkpoint['model_state_dict'])
             optimizer_DCRF.load_state_dict(checkpoint['optimizer_state_dict'])
@@ -138,7 +136,10 @@ if __name__ == '__main__':
         else:
             lastEpoch = 0
 
-        totalBatch = np.ceil(len(trainDCRF_data) / CONFIG["BATCHSIZE"])
+        # Keep checkpoint logs as Python floats for weights-only loading.
+        totalBatch = len(trainDCRF_set)
+        if not totalBatch:
+            raise ValueError("No training batches. Reduce BATCHSIZE or disable DROP_LAST.")
         epochLoss, runPrec, runRec, runIU = 0.0, 0.0, 0.0, 0.0
         for epoch in range(lastEpoch, CONFIG["EPOCHS"]):
             runLoss = 0.0
@@ -151,11 +152,12 @@ if __name__ == '__main__':
                     label = SuctionGrasping.one_hot_encoder(label)
 
                 label = label.to(device)
-                raw, loss, runtime = train_dcrf_label_to_label(
+                refined, loss, runtime = train_dcrf_label_to_label(
                                         dcrf, raw, label, optimizer_DCRF, lossFuncLabel)
                 # evaluation of the last batch
                 with torch.no_grad():
-                    labs, pred = label.detach(), raw.detach()
+                    labs, pred = label.detach(), refined.detach()
+                    if labs.ndim == 4: labs = labs.argmax(dim=1)
                     if len(pred.shape) == 4: pred = torch.argmax(pred, dim=1)
                     TP_FP = len(torch.where(pred == CONFIG["NUM_CLS"] - 1)[0])
                     TP_FN = len(torch.where(labs == CONFIG["NUM_CLS"] - 1)[0])
@@ -227,7 +229,7 @@ if __name__ == '__main__':
         outRecDir.mkdir(exist_ok=True, parents=True)
         # DCRF test
         dcrf = dialated_crf(scale = CONFIG["SCALE"])
-        checkpoint = torch.load(ckptPath)
+        checkpoint = torch.load(ckptPath, map_location=device)
         imgList = read_image_from_disk(predDir)
         assert len(imgList), "Empty folder"
         labList = read_image_from_disk(labDir, colorImg=False, isTensor=False)

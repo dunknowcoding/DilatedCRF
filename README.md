@@ -20,6 +20,14 @@ Please install these required packages by official guidance:
 `pillow`   
 `numpy`
 
+### CPU smoke test
+
+Run `python DialatedCRF.py --help` and `python -m unittest discover -v -s tests`
+from the project root. CI uses Python 3.12, PyTorch 2.15.0 (CPU), torchvision
+0.29.2, NumPy and Pillow. The tests generate their own pairs and checkpoints.
+They check that training resumes with optimizer state and that validation
+writes predictions and metrics. They do not require pretrained weights.
+
 ## How to Use
 ### 1. Prepare dataset
 * Dowload `suction-based-grasping-dataset.zip` (1.6GB) [[link](https://vision.princeton.edu/projects/2017/arc/)].
@@ -54,9 +62,17 @@ training set and test set (872MB) [[link](https://drive.google.com/file/d/1EhXTV
     Note that checkpoint file must match the parameter `"SCALE"` specified in `utils/configuration.py`. To specify customized dataset folder, use:   
     
     ```
-    python RGANet.py -train -d your/dataset/path
+    python DialatedCRF.py -train -d your/dataset/path
     ```
     
+For each of `train` and `test`, pair RGB predictions under `output/` with
+grayscale masks under `annotations/` using identical filenames. Use the
+configured `INT_CLS` for training and `VAL_INT` for validation. Prepare all
+pairs on the same fixed `SIZE` grid. Keep `SIZE` and `SCALE` unchanged when
+resuming and increase `EPOCHS` beyond the saved epoch. The
+`forward_resized` helper is for inference only. It does not enable
+mixed-size training, including with W-Net outputs.
+
 ### 3. Validation
 * Complete dataset folder mentioned above and a valid checkpoint are required. You can download my checkpoint for `"SCALE" = 0.25` (42.4MB) 
 [[link](https://drive.google.com/file/d/1fMhrxR9mIx3MthqzI3Z94mxjoOj8knHk/view?usp=sharing)], be sure to adjust corresponding configurations beforehand. Then run:
@@ -64,9 +80,9 @@ training set and test set (872MB) [[link](https://drive.google.com/file/d/1EhXTV
     ```
     python DialatedCRF.py -v
     ```
-    or you may specify dataset folder by `-d`:
+    or specify both the dataset and a trusted local checkpoint (replace the example filename)
     ```
-    python DialatedCRF.py -v -d your/path/to/dataset/folder
+    python DialatedCRF.py -v -d your/path/to/dataset/folder -c checkpoint/example.pt
     ```
 * Final results will be written to folder `results`. Metrics including `Jaccard`, `F1-score`, `accuracy`, etc., will be gathered as `evaluation.txt` in the folder `results/evaluation`
 ********************************** 

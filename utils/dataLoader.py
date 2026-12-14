@@ -22,7 +22,6 @@ from PIL import Image
 from pathlib import Path
 
 from utils.configuration import CONFIG
-from utils.visualizer import Visualize as vis
 
 class SuctionGrasping(torch.utils.data.Dataset):
     def __init__(self, imgDir, labelDir, applyTrans=False, sameTrans=True):
